@@ -995,6 +995,57 @@ describe("Fake tool api", () => {
         expect(responseBody.hits[0]).to.not.have.property("relevanceScore");
       });
     });
+
+    describe("filtering by anyOfStatuses", () => {
+      let draftId, publishedId, canceledId;
+      beforeEach(() => {
+        fakeToolApi.addType({
+          name: "stateful-article",
+          properties: { attributes: { type: "object", properties: { name: { type: "string" } } } },
+          hasPublishedState: true,
+        }, true);
+        draftId = randomUUID();
+        fakeToolApi.addContent("stateful-article", draftId, { attributes: { name: "draft" }, publishedState: "DRAFT", active: true });
+        publishedId = randomUUID();
+        fakeToolApi.addContent("stateful-article", publishedId, { attributes: { name: "published" }, publishedState: "PUBLISHED", active: true });
+        canceledId = randomUUID();
+        fakeToolApi.addContent("stateful-article", canceledId, { attributes: { name: "canceled" }, publishedState: "CANCELED", active: true });
+      });
+
+      it("should only return content in the given status", async () => {
+        const response = await postJson(`${baseUrl}/search`, { anyOfStatuses: [ "PUBLISHED" ] });
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.hits.map((hit) => hit.id)).to.eql([ publishedId ]);
+      });
+
+      it("should return content in any of several given statuses", async () => {
+        const response = await postJson(`${baseUrl}/search`, { anyOfStatuses: [ "DRAFT", "CANCELED" ] });
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.hits.map((hit) => hit.id)).to.have.members([ draftId, canceledId ]);
+      });
+
+      it("should not filter on status when anyOfStatuses is empty", async () => {
+        const response = await postJson(`${baseUrl}/search`, { anyOfStatuses: [] });
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.hits.map((hit) => hit.id)).to.have.members([ draftId, publishedId, canceledId ]);
+      });
+
+      it("should combine with activeStatus", async () => {
+        const inactivePublishedId = randomUUID();
+        fakeToolApi.addContent("stateful-article", inactivePublishedId, { attributes: { name: "inactive" }, publishedState: "PUBLISHED", active: false });
+
+        const defaultResponse = await postJson(`${baseUrl}/search`, { anyOfStatuses: [ "PUBLISHED" ] });
+        const defaultIds = (await defaultResponse.json()).hits.map((hit) => hit.id);
+        expect(defaultIds).to.eql([ publishedId ]);
+
+        const bothResponse = await postJson(`${baseUrl}/search`, { anyOfStatuses: [ "PUBLISHED" ], activeStatus: "BOTH" });
+        const bothIds = (await bothResponse.json()).hits.map((hit) => hit.id);
+        expect(bothIds).to.have.members([ publishedId, inactivePublishedId ]);
+      });
+    });
   });
 
   describe("GET /:type/all", () => {
@@ -1180,6 +1231,45 @@ describe("Fake tool api", () => {
       expect(responseBody2).to.have.property("result");
       expect(responseBody2.result).to.have.length(1);
       expect(responseBody2.result[0].id).to.equal(content1Id);
+    });
+
+    describe("filtering by onlyPublished", () => {
+      let publishedId, draftId;
+      beforeEach(() => {
+        fakeToolApi.addType({
+          name: "stateful-article",
+          properties: { attributes: { type: "object", properties: { name: { type: "string" } } } },
+          hasPublishedState: true,
+        }, true);
+        publishedId = randomUUID();
+        fakeToolApi.addContent("stateful-article", publishedId, { attributes: { name: "banana" }, publishedState: "PUBLISHED" });
+        draftId = randomUUID();
+        fakeToolApi.addContent("stateful-article", draftId, { attributes: { name: "banana" }, publishedState: "DRAFT" });
+      });
+
+      it("should only return published content when onlyPublished is true", async () => {
+        const response = await fetch(`${baseUrl}/stateful-article/autocomplete?keyword=ban&onlyPublished=true`);
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.result.map((hit) => hit.id)).to.eql([ publishedId ]);
+      });
+
+      it("should return content in any state when onlyPublished is not given", async () => {
+        const response = await fetch(`${baseUrl}/stateful-article/autocomplete?keyword=ban`);
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.result.map((hit) => hit.id)).to.have.members([ publishedId, draftId ]);
+      });
+
+      it("should ignore onlyPublished for types without published state", async () => {
+        const articleId = randomUUID();
+        fakeToolApi.addContent("article", articleId, { attributes: { name: "banana" } });
+
+        const response = await fetch(`${baseUrl}/article/autocomplete?keyword=ban&onlyPublished=true`);
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.result.map((hit) => hit.id)).to.eql([ articleId ]);
+      });
     });
   });
 

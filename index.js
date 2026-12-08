@@ -777,6 +777,7 @@ function autocomplete(req) {
   const q = req.searchParams.get("keyword").trim().toLowerCase();
   const publishingGroup = req.searchParams.get("publishingGroup");
   const channel = req.searchParams.get("channel");
+  const onlyPublished = req.searchParams.get("onlyPublished") === "true" && types[type].hasPublishedState;
   const ofType = contentByType[type];
   const result = Object.keys(ofType)
     .map((id) => {
@@ -785,6 +786,7 @@ function autocomplete(req) {
     .filter(({ content }) => ` ${content.attributes.name.toLowerCase()}`.includes(` ${q}`))
     .filter(({ content }) => !publishingGroup || content.publishingGroup === publishingGroup)
     .filter(({ content }) => !channel || content.attributes.channel === channel || content.attributes.channels?.includes(channel))
+    .filter(({ content }) => !onlyPublished || content.publishedState === "PUBLISHED")
     .map(({ id, content }) => {
       return {
         id,
@@ -1040,6 +1042,9 @@ function matchesSearchFilters(searchQuery, typeDefinition, content) {
     return false;
   }
   if (!searchQuery.activeStatus && content.active !== true) {
+    return false;
+  }
+  if (searchQuery.anyOfStatuses?.length && !searchQuery.anyOfStatuses.includes(content.publishedState)) {
     return false;
   }
 
