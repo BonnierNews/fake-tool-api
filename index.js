@@ -559,7 +559,7 @@ function list(req) {
   const onlyPublished = req.searchParams.get("onlyPublished");
   if (onlyPublished === "true") {
     items = items.filter((item) => {
-      if (item.content.attributes.firstPublishTime && new Date(item.content.attributes.firstPublishTime) > new Date()) {
+      if (isScheduledInFuture(item.content)) {
         return false;
       }
       if (item.content.publishedState && item.content.publishedState !== "PUBLISHED") {
@@ -695,9 +695,17 @@ async function requestSlug(req) {
 function shouldSendPublishingEventMessage(typeDefinition, valueContent) {
   if (!typeDefinition || !valueContent || !valueContent.attributes) return false;
   if (typeDefinition.hasPublishedState && valueContent.publishedState !== "PUBLISHED") return false;
-  if (valueContent.attributes.firstPublishTime && new Date(valueContent.attributes.firstPublishTime) > new Date()) return false;
+  if (isScheduledInFuture(valueContent)) return false;
 
   return true;
+}
+
+// Mirrors the real tool-api's getSchedulingState (lib/routes/content.js) and
+// excludeScheduled search filter: content is scheduled when its publish time
+// (firstPublishTime, or lastPublishTime if missing) is in the future.
+function isScheduledInFuture(content) {
+  const publishTime = content.attributes?.firstPublishTime || content.attributes?.lastPublishTime;
+  return Boolean(publishTime) && new Date(publishTime) > new Date();
 }
 
 function filterSlugsByValue(req) {
@@ -777,6 +785,7 @@ function autocomplete(req) {
   const q = req.searchParams.get("keyword").trim().toLowerCase();
   const publishingGroup = req.searchParams.get("publishingGroup");
   const channel = req.searchParams.get("channel");
+  const onlyPublished = req.searchParams.get("onlyPublished") === "true" && types[type].hasPublishedState;
   const ofType = contentByType[type];
   const result = Object.keys(ofType)
     .map((id) => {
@@ -785,6 +794,7 @@ function autocomplete(req) {
     .filter(({ content }) => ` ${content.attributes.name.toLowerCase()}`.includes(` ${q}`))
     .filter(({ content }) => !publishingGroup || content.publishingGroup === publishingGroup)
     .filter(({ content }) => !channel || content.attributes.channel === channel || content.attributes.channels?.includes(channel))
+    .filter(({ content }) => !onlyPublished || (content.publishedState === "PUBLISHED" && !isScheduledInFuture(content)))
     .map(({ id, content }) => {
       return {
         id,
@@ -1040,6 +1050,12 @@ function matchesSearchFilters(searchQuery, typeDefinition, content) {
     return false;
   }
   if (!searchQuery.activeStatus && content.active !== true) {
+    return false;
+  }
+  if (searchQuery.anyOfStatuses?.length && !searchQuery.anyOfStatuses.includes(content.publishedState)) {
+    return false;
+  }
+  if (searchQuery.excludeScheduled === true && isScheduledInFuture(content)) {
     return false;
   }
 
