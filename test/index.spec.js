@@ -995,6 +995,101 @@ describe("Fake tool api", () => {
         expect(responseBody.hits[0]).to.not.have.property("relevanceScore");
       });
     });
+
+    describe("filtering by anyOfStatuses", () => {
+      let draftId, publishedId, canceledId;
+      beforeEach(() => {
+        fakeToolApi.addType({
+          name: "stateful-article",
+          properties: { attributes: { type: "object", properties: { name: { type: "string" } } } },
+          hasPublishedState: true,
+        }, true);
+        draftId = randomUUID();
+        fakeToolApi.addContent("stateful-article", draftId, { attributes: { name: "draft" }, publishedState: "DRAFT", active: true });
+        publishedId = randomUUID();
+        fakeToolApi.addContent("stateful-article", publishedId, { attributes: { name: "published" }, publishedState: "PUBLISHED", active: true });
+        canceledId = randomUUID();
+        fakeToolApi.addContent("stateful-article", canceledId, { attributes: { name: "canceled" }, publishedState: "CANCELED", active: true });
+      });
+
+      it("should only return content in the given status", async () => {
+        const response = await postJson(`${baseUrl}/search`, { anyOfStatuses: [ "PUBLISHED" ] });
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.hits.map((hit) => hit.id)).to.eql([ publishedId ]);
+      });
+
+      it("should return content in any of several given statuses", async () => {
+        const response = await postJson(`${baseUrl}/search`, { anyOfStatuses: [ "DRAFT", "CANCELED" ] });
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.hits.map((hit) => hit.id)).to.have.members([ draftId, canceledId ]);
+      });
+
+      it("should not filter on status when anyOfStatuses is empty", async () => {
+        const response = await postJson(`${baseUrl}/search`, { anyOfStatuses: [] });
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.hits.map((hit) => hit.id)).to.have.members([ draftId, publishedId, canceledId ]);
+      });
+
+      it("should combine with activeStatus", async () => {
+        const inactivePublishedId = randomUUID();
+        fakeToolApi.addContent("stateful-article", inactivePublishedId, { attributes: { name: "inactive" }, publishedState: "PUBLISHED", active: false });
+
+        const defaultResponse = await postJson(`${baseUrl}/search`, { anyOfStatuses: [ "PUBLISHED" ] });
+        const defaultIds = (await defaultResponse.json()).hits.map((hit) => hit.id);
+        expect(defaultIds).to.eql([ publishedId ]);
+
+        const bothResponse = await postJson(`${baseUrl}/search`, { anyOfStatuses: [ "PUBLISHED" ], activeStatus: "BOTH" });
+        const bothIds = (await bothResponse.json()).hits.map((hit) => hit.id);
+        expect(bothIds).to.have.members([ publishedId, inactivePublishedId ]);
+      });
+    });
+
+    describe("filtering by excludeScheduled", () => {
+      const oneDay = 24 * 60 * 60 * 1000;
+      let ids;
+      beforeEach(() => {
+        const yesterday = new Date(Date.now() - oneDay).toISOString();
+        const tomorrow = new Date(Date.now() + oneDay).toISOString();
+        fakeToolApi.addType({
+          name: "with-publish-times",
+          properties: { attributes: { type: "object", properties: { name: { type: "string" }, firstPublishTime: { type: "string" }, lastPublishTime: { type: "string" } } } },
+        }, true);
+        ids = {
+          withoutTimes: randomUUID(),
+          publishedYesterday: randomUUID(),
+          scheduledTomorrow: randomUUID(),
+          onlyLastPublishTimeInFuture: randomUUID(),
+          firstInPastLastInFuture: randomUUID(),
+        };
+        const add = (contentId, times) => fakeToolApi.addContent("with-publish-times", contentId, { active: true, attributes: { name: "hundar", ...times } });
+        add(ids.withoutTimes, {});
+        add(ids.publishedYesterday, { firstPublishTime: yesterday });
+        add(ids.scheduledTomorrow, { firstPublishTime: tomorrow });
+        add(ids.onlyLastPublishTimeInFuture, { lastPublishTime: tomorrow });
+        add(ids.firstInPastLastInFuture, { firstPublishTime: yesterday, lastPublishTime: tomorrow });
+      });
+
+      async function searchIds(body) {
+        const response = await postJson(`${baseUrl}/search`, { types: [ "with-publish-times" ], ...body });
+        expect(response.status).to.eql(200);
+        return (await response.json()).hits.map((hit) => hit.id);
+      }
+
+      it("should exclude content whose publish time is in the future when excludeScheduled is true", async () => {
+        expect(await searchIds({ excludeScheduled: true })).to.have.members([ ids.withoutTimes, ids.publishedYesterday, ids.firstInPastLastInFuture ]);
+      });
+
+      it("should not exclude anything when excludeScheduled is false", async () => {
+        expect(await searchIds({ excludeScheduled: false })).to.have.members(Object.values(ids));
+      });
+
+      it("should not exclude anything when excludeScheduled is not given", async () => {
+        expect(await searchIds({})).to.have.members(Object.values(ids));
+      });
+    });
   });
 
   describe("GET /:type/all", () => {
@@ -1131,6 +1226,43 @@ describe("Fake tool api", () => {
         });
       });
     });
+
+    describe("filtering by onlyPublished", () => {
+      const oneDay = 24 * 60 * 60 * 1000;
+      let ids;
+      beforeEach(() => {
+        const yesterday = new Date(Date.now() - oneDay).toISOString();
+        const tomorrow = new Date(Date.now() + oneDay).toISOString();
+        fakeToolApi.addType({ name: "stateful-article", hasPublishedState: true }, true);
+        ids = {
+          published: randomUUID(),
+          draft: randomUUID(),
+          scheduledTomorrow: randomUUID(),
+          onlyLastPublishTimeInFuture: randomUUID(),
+          firstInPastLastInFuture: randomUUID(),
+        };
+        const add = (contentId, publishedState, times) => fakeToolApi.addContent("stateful-article", contentId, { publishedState, attributes: { ...times } });
+        add(ids.published, "PUBLISHED", { firstPublishTime: yesterday });
+        add(ids.draft, "DRAFT", {});
+        add(ids.scheduledTomorrow, "PUBLISHED", { firstPublishTime: tomorrow });
+        add(ids.onlyLastPublishTimeInFuture, "PUBLISHED", { lastPublishTime: tomorrow });
+        add(ids.firstInPastLastInFuture, "PUBLISHED", { firstPublishTime: yesterday, lastPublishTime: tomorrow });
+      });
+
+      it("should exclude unpublished and scheduled content when onlyPublished is true", async () => {
+        const response = await fetch(`${baseUrl}/stateful-article/all?onlyPublished=true`);
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.items.map((item) => item.id)).to.have.members([ ids.published, ids.firstInPastLastInFuture ]);
+      });
+
+      it("should return everything when onlyPublished is not given", async () => {
+        const response = await fetch(`${baseUrl}/stateful-article/all`);
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.items.map((item) => item.id)).to.have.members(Object.values(ids));
+      });
+    });
   });
 
   describe("GET /:type/autocomplete", () => {
@@ -1180,6 +1312,62 @@ describe("Fake tool api", () => {
       expect(responseBody2).to.have.property("result");
       expect(responseBody2.result).to.have.length(1);
       expect(responseBody2.result[0].id).to.equal(content1Id);
+    });
+
+    describe("filtering by onlyPublished", () => {
+      let publishedId, draftId;
+      beforeEach(() => {
+        fakeToolApi.addType({
+          name: "stateful-article",
+          properties: { attributes: { type: "object", properties: { name: { type: "string" } } } },
+          hasPublishedState: true,
+        }, true);
+        publishedId = randomUUID();
+        fakeToolApi.addContent("stateful-article", publishedId, { attributes: { name: "banana" }, publishedState: "PUBLISHED" });
+        draftId = randomUUID();
+        fakeToolApi.addContent("stateful-article", draftId, { attributes: { name: "banana" }, publishedState: "DRAFT" });
+      });
+
+      it("should only return published content when onlyPublished is true", async () => {
+        const response = await fetch(`${baseUrl}/stateful-article/autocomplete?keyword=ban&onlyPublished=true`);
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.result.map((hit) => hit.id)).to.eql([ publishedId ]);
+      });
+
+      it("should exclude scheduled content when onlyPublished is true", async () => {
+        const oneDay = 24 * 60 * 60 * 1000;
+        const yesterday = new Date(Date.now() - oneDay).toISOString();
+        const tomorrow = new Date(Date.now() + oneDay).toISOString();
+        const scheduledId = randomUUID();
+        fakeToolApi.addContent("stateful-article", scheduledId, { attributes: { name: "banana", firstPublishTime: tomorrow }, publishedState: "PUBLISHED" });
+        const onlyLastInFutureId = randomUUID();
+        fakeToolApi.addContent("stateful-article", onlyLastInFutureId, { attributes: { name: "banana", lastPublishTime: tomorrow }, publishedState: "PUBLISHED" });
+        const republishScheduledId = randomUUID();
+        fakeToolApi.addContent("stateful-article", republishScheduledId, { attributes: { name: "banana", firstPublishTime: yesterday, lastPublishTime: tomorrow }, publishedState: "PUBLISHED" });
+
+        const response = await fetch(`${baseUrl}/stateful-article/autocomplete?keyword=ban&onlyPublished=true`);
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.result.map((hit) => hit.id)).to.have.members([ publishedId, republishScheduledId ]);
+      });
+
+      it("should return content in any state when onlyPublished is not given", async () => {
+        const response = await fetch(`${baseUrl}/stateful-article/autocomplete?keyword=ban`);
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.result.map((hit) => hit.id)).to.have.members([ publishedId, draftId ]);
+      });
+
+      it("should ignore onlyPublished for types without published state", async () => {
+        const articleId = randomUUID();
+        fakeToolApi.addContent("article", articleId, { attributes: { name: "banana" } });
+
+        const response = await fetch(`${baseUrl}/article/autocomplete?keyword=ban&onlyPublished=true`);
+        expect(response.status).to.eql(200);
+        const responseBody = await response.json();
+        expect(responseBody.result.map((hit) => hit.id)).to.eql([ articleId ]);
+      });
     });
   });
 
