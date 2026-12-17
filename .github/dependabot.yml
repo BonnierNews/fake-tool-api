@@ -1,0 +1,29 @@
+version: 2
+updates:
+  # npm: all direct dependencies (prod and dev)
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    # Wait for 5 days after a new version is released before creating a PR (security updates are not delayed)
+    cooldown:
+      default-days: 5
+    groups:
+      # Bundle minor and patch bumps into one PR per dependency type; majors still get their own PRs
+      production-dependencies:
+        dependency-type: "production"
+        update-types: ["minor", "patch"]
+      development-dependencies:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]
+
+  # Actions used in .github/workflows
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 5
+    groups:
+      github-actions:
+        patterns: ["*"]
