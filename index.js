@@ -558,15 +558,9 @@ function list(req) {
 
   const onlyPublished = req.searchParams.get("onlyPublished");
   if (onlyPublished === "true") {
-    items = items.filter((item) => {
-      if (isScheduledInFuture(item.content)) {
-        return false;
-      }
-      if (item.content.publishedState && item.content.publishedState !== "PUBLISHED") {
-        return false;
-      }
-      return true;
-    });
+    items = items.filter((item) =>
+      isPublishedNow(item.content)
+    );
   }
 
   const activeState = req.searchParams.get("activeState");
@@ -700,9 +694,10 @@ function shouldSendPublishingEventMessage(typeDefinition, valueContent) {
   return true;
 }
 
-// Mirrors the real tool-api's getSchedulingState (lib/routes/content.js) and
-// excludeScheduled search filter: content is scheduled when its publish time
-// (firstPublishTime, or lastPublishTime if missing) is in the future.
+function isPublishedNow(content) {
+  if (content.publishedState && content.publishedState !== "PUBLISHED") return false;
+  return !isScheduledInFuture(content);
+}
 function isScheduledInFuture(content) {
   const publishTime = content.attributes?.firstPublishTime || content.attributes?.lastPublishTime;
   return Boolean(publishTime) && new Date(publishTime) > new Date();
@@ -1055,7 +1050,7 @@ function matchesSearchFilters(searchQuery, typeDefinition, content) {
   if (searchQuery.anyOfStatuses?.length && !searchQuery.anyOfStatuses.includes(content.publishedState)) {
     return false;
   }
-  if (searchQuery.excludeScheduled === true && isScheduledInFuture(content)) {
+  if (searchQuery.onlyPublished === true && !isPublishedNow(content)) {
     return false;
   }
 
